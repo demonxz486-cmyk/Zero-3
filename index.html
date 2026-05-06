@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Zombies Co-op Premium</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/4.1.1/animate.min.css"/>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Bungee&family=Roboto:wght@400;900&display=swap');
+        
+        body {
+            background: #0f172a;
+            color: white;
+            font-family: 'Roboto', sans-serif;
+            overflow: hidden;
+            touch-action: none;
+        }
+        .game-font { font-family: 'Bungee', cursive; }
+        
+        .cell {
+            background: rgba(34, 197, 94, 0.1);
+            border: 1px solid rgba(255,255,255,0.05);
+            position: relative;
+        }
+        
+        .sun-item {
+            cursor: pointer;
+            z-index: 1000;
+            filter: drop-shadow(0 0 10px #fbbf24);
+            animation: floatSun 3s ease-in-out infinite;
+        }
+
+        @keyframes floatSun {
+            0%, 100% { transform: translateY(0) scale(1); }
+            50% { transform: translateY(-15px) scale(1.1); }
+        }
+
+        .zombie-unit {
+            transition: all 0.1s linear;
+            z-index: 50;
+        }
+
+        .plant-unit {
+            animation: plantPop 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+
+        @keyframes plantPop { from { transform: scale(0); } to { transform: scale(1); } }
+
+        #game-container {
+            scrollbar-width: none;
+            -ms-overflow-style: none;
+        }
+        #game-container::-webkit-scrollbar { display: none; }
+
+        .wave-banner {
+            background: linear-gradient(90deg, transparent, rgba(239, 68, 68, 0.8), transparent);
+            animation: slideInDown 0.5s;
+        }
+    </style>
+</head>
+<body class="select-none">
+    <div id="app" class="h-screen w-screen flex flex-col">
+        <!-- Header HUD -->
+        <div class="p-3 flex justify-between items-center bg-slate-900/80 backdrop-blur-md border-b-2 border-green-900/50">
+            <div class="flex gap-3">
+                <div class="flex items-center gap-2 bg-yellow-500/20 border border-yellow-500/50 px-3 py-1 rounded-xl">
+                    <span class="text-xl animate-pulse">☀️</span>
+                    <span id="sun-count" class="text-xl font-black text-yellow-400">50</span>
+                </div>
+                <div class="flex flex-col">
+                    <span class="text-[10px] uppercase text-red-400 font-bold tracking-tighter">Текущая Волна</span>
+                    <div class="flex items-center gap-2">
+                        <span id="wave-count" class="text-xl font-black game-font">1</span>
+                    </div>
+                </div>
+            </div>
+
+            <div id="coop-badge" class="hidden flex flex-col items-end">
+                <span class="text-[10px] text-blue-400 font-bold uppercase">Код Лобби</span>
+                <span id="session-code" class="text-lg font-mono font-black text-blue-400 bg-blue-900/30 px-2 rounded-lg">----</span>
+            </div>
+        </div>
+
+        <!-- Progress Bar -->
+        <div class="w-full h-1 bg-slate-800">
+            <div id="wave-progress" class="h-full bg-red-500 transition-all duration-500" style="width: 0%"></div>
+        </div>
+
+        <!-- Game World -->
+        <div id="game-container" class="flex-1 overflow-x-auto overflow-y-hidden relative flex items-center">
+            <div id="game-grid" class="grid bg-green-900/20 mx-auto transition-all duration-700">
+                <!-- Cells generated via JS -->
+            </div>
+        </div>
+
+        <!-- Shop -->
+        <div class="p-4 bg-slate-900/90 border-t-2 border-slate-800 flex justify-center gap-4">
+            <button onclick="selectPlant('peashooter', 100)" class="shop-card relative p-2 bg-slate-800 rounded-2xl border-2 border-transparent transition active:scale-90">
+                <div class="text-3xl">🔫</div>
+                <div class="text-xs font-bold mt-1">100</div>
+            </button>
+            <button onclick="selectPlant('sunflower', 50)" class="shop-card relative p-2 bg-slate-800 rounded-2xl border-2 border-transparent transition active:scale-90">
+                <div class="text-3xl">🌻</div>
+                <div class="text-xs font-bold mt-1">50</div>
+            </button>
+            <button onclick="selectPlant('wallnut', 50)" class="shop-card relative p-2 bg-slate-800 rounded-2xl border-2 border-transparent transition active:scale-90">
+                <div class="text-3xl">🛡️</div>
+                <div class="text-xs font-bold mt-1">50</div>
+            </button>
+        </div>
+
+        <!-- Start Overlay -->
+        <div id="menu-overlay" class="fixed inset-0 z-[2000] bg-slate-950/95 flex items-center justify-center p-6">
+            <div class="max-w-xs w-full text-center">
+                <h1 class="text-5xl font-black mb-8 game-font text-green-500 italic drop-shadow-lg">PLANTS<br><span class="text-red-500">VS</span><br>ZOMBIES</h1>
+                
+                <div class="space-y-4">
+                    <button onclick="createRoom()" class="w-full bg-green-600 hover:bg-green-500 py-4 rounded-2xl font-black text-xl shadow-[0_5px_0_#166534] active:translate-y-1 active:shadow-none transition-all">СОЗДАТЬ ЛОББИ</button>
+                    
+                    <div class="flex gap-2">
+                        <input id="room-input" type="number" placeholder="КОД" class="flex-1 bg-slate-800 border-2 border-slate-700 rounded-2xl px-4 text-center font-bold text-xl tracking-widest outline-none focus:border-blue-500">
+                        <button onclick="joinRoom()" class="bg-blue-600 px-6 rounded-2xl font-black shadow-[0_5px_0_#1e40af] active:translate-y-1 active:shadow-none transition-all">ВХОД</button>
+                    </div>
+
+                    <button onclick="initGame(false)" class="text-slate-500 font-bold text-sm underline">Одиночная игра</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const tg = window.Telegram.WebApp;
+        tg.expand();
+
+        let state = {
+            suns: 100,
+            wave: 1,
+            rows: 5,
+            cols: 8,
+            gameActive: false,
+            selectedPlant: null,
+            plantCost: 0,
+            plants: [],
+            zombies: [],
+            bullets: [],
+            zombiesKilled: 0,
+            zombiesInWave: 5
+        };
+
+        function createRoom() {
+            const code = Math.floor(1000 + Math.random() * 9000);
+            document.getElementById('session-code').innerText = code;
+            document.getElementById('coop-badge').classList.remove('hidden');
+            initGame(true);
+        }
+
+        function joinRoom() {
+            const code = document.getElementById('room-input').value;
+            if (code.length === 4) initGame(true);
+        }
+
+        function selectPlant(type, cost) {
+            state.selectedPlant = type;
+            state.plantCost = cost;
+            document.querySelectorAll('.shop-card').forEach(el => el.classList.remove('border-green-400', 'bg-slate-700'));
+            event.currentTarget.classList.add('border-green-400', 'bg-slate-700');
+        }
+
+        function initGame(isCoop) {
+            document.getElementById('menu-overlay').classList.add('hidden');
+            state.gameActive = true;
+            renderGrid();
+            gameLoop();
+            setInterval(spawnNaturalSun, 8000);
+            spawnWave();
+        }
+
+        function renderGrid() {
+            const grid = document.getElementById('game-grid');
+            grid.style.gridTemplateRows = `repeat(${state.rows}, 70px)`;
+            grid.style.gridTemplateColumns = `repeat(${state.cols}, 70px)`;
+            grid.innerHTML = '';
+
+            for (let r = 0; r < state.rows; r++) {
+                for (let c = 0; c < state.cols; c++) {
+                    const cell = document.createElement('div');
+                    cell.className = 'cell w-[70px] h-[70px]';
+                    cell.onclick = (e) => placePlant(r, c);
+                    grid.appendChild(cell);
+                }
+            }
+        }
+
+        function placePlant(r, c) {
+            if (!state.selectedPlant || state.suns < state.plantCost) return;
+            if (state.plants.some(p => p.r === r && p.c === c)) return;
+
+            state.suns -= state.plantCost;
+            state.plants.push({
+                r, c, 
+                type: state.selectedPlant, 
+                hp: 100, 
+                lastAction: Date.now(),
+                id: Math.random()
+            });
+            updateHUD();
+        }
+
+        function spawnNaturalSun() {
+            if (!state.gameActive) return;
+            createSunVisual(Math.random() * (window.innerWidth - 60), -50, true);
+        }
+
+        function createSunVisual(x, y, falling = false) {
+            const sun = document.createElement('div');
+            sun.className = 'sun-item fixed text-4xl select-none';
+            sun.innerHTML = '☀️';
+            sun.style.left = x + 'px';
+            sun.style.top = y + 'px';
+            
+            sun.onclick = (e) => {
+                e.stopPropagation();
+                state.suns += 25;
+                updateHUD();
+                sun.remove();
+            };
+
+            document.body.appendChild(sun);
+
+            if (falling) {
+                let curY = y;
+                const targetY = Math.random() * (window.innerHeight - 250) + 100;
+                const interval = setInterval(() => {
+                    curY += 2;
+                    sun.style.top = curY + 'px';
+                    if (curY >= targetY) clearInterval(interval);
+                }, 20);
+            }
+            setTimeout(() => sun.remove(), 10000);
+        }
+
+        function spawnWave() {
+            state.zombiesKilled = 0;
+            state.zombiesInWave = 4 + (state.wave * 2);
+            
+            // Scaling Field
+            if (state.wave % 2 === 0) {
+                state.cols = Math.min(state.cols + 1, 15);
+                renderGrid();
+            }
+
+            for (let i = 0; i < state.zombiesInWave; i++) {
+                setTimeout(() => {
+                    if (!state.gameActive) return;
+                    state.zombies.push({
+                        r: Math.floor(Math.random() * state.rows),
+                        x: state.cols * 70,
+                        hp: 80 + (state.wave * 40),
+                        speed: 0.4 + (state.wave * 0.05),
+                        id: Math.random()
+                    });
+                }, i * 3000);
+            }
+        }
+
+        function gameLoop() {
+            if (!state.gameActive) return;
+
+            const now = Date.now();
+
+            // Bullet logic
+            state.bullets.forEach((b, index) => {
+                b.x += 5;
+                if (b.x > state.cols * 70) state.bullets.splice(index, 1);
+                
+                state.zombies.forEach(z => {
+                    if (z.r === b.r && Math.abs(z.x - b.x) < 20) {
+                        z.hp -= 20;
+                        state.bullets.splice(index, 1);
+                        if (z.hp <= 0) {
+                            state.zombies = state.zombies.filter(zm => zm.id !== z.id);
+                            state.zombiesKilled++;
+                            checkWinCondition();
+                        }
+                    }
+                });
+            });
+
+            // Plant logic
+            state.plants.forEach(p => {
+                if (p.type === 'peashooter' && now - p.lastAction > 2000) {
+                    if (state.zombies.some(z => z.r === p.r && z.x > p.c * 70)) {
+                        state.bullets.push({ r: p.r, x: p.c * 70 + 40, id: Math.random() });
+                        p.lastAction = now;
+                    }
+                }
+                if (p.type === 'sunflower' && now - p.lastAction > 7000) {
+                    const rect = document.getElementById('game-grid').getBoundingClientRect();
+                    createSunVisual(rect.left + (p.c * 70), rect.top + (p.r * 70));
+                    p.lastAction = now;
+                }
+            });
+
+            // Zombie logic
+            state.zombies.forEach(z => {
+                const plant = state.plants.find(p => p.r === z.r && Math.abs((p.c * 70 + 35) - z.x) < 30);
+                if (plant) {
+                    plant.hp -= 0.5;
+                    if (plant.hp <= 0) state.plants = state.plants.filter(p => p.id !== plant.id);
+                } else {
+                    z.x -= z.speed;
+                }
+
+                if (z.x < -30) gameOver();
+            });
+
+            renderFrame();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function checkWinCondition() {
+            const progress = (state.zombiesKilled / state.zombiesInWave) * 100;
+            document.getElementById('wave-progress').style.width = progress + '%';
+            
+            if (state.zombiesKilled >= state.zombiesInWave) {
+                state.wave++;
+                updateHUD();
+                spawnWave();
+            }
+        }
+
+        function updateHUD() {
+            document.getElementById('sun-count').innerText = state.suns;
+            document.getElementById('wave-count').innerText = state.wave;
+        }
+
+        function renderFrame() {
+            const grid = document.getElementById('game-grid');
+            const entities = grid.querySelectorAll('.unit');
+            entities.forEach(e => e.remove());
+
+            state.plants.forEach(p => {
+                const el = document.createElement('div');
+                el.className = 'unit plant-unit absolute text-4xl flex items-center justify-center';
+                el.style.width = '70px'; el.style.height = '70px';
+                el.style.left = (p.c * 70) + 'px';
+                el.style.top = (p.r * 70) + 'px';
+                el.innerHTML = p.type === 'peashooter' ? '🔫' : (p.type === 'sunflower' ? '🌻' : '🛡️');
+                grid.appendChild(el);
+            });
+
+            state.zombies.forEach(z => {
+                const el = document.createElement('div');
+                el.className = 'unit zombie-unit absolute text-5xl';
+                el.style.left = z.x + 'px';
+                el.style.top = (z.r * 70) + 'px';
+                el.innerHTML = '🧟';
+                grid.appendChild(el);
+            });
+
+            state.bullets.forEach(b => {
+                const el = document.createElement('div');
+                el.className = 'unit absolute w-4 h-4 bg-lime-400 rounded-full shadow-[0_0_10px_#84cc16]';
+                el.style.left = b.x + 'px';
+                el.style.top = (b.r * 70 + 28) + 'px';
+                grid.appendChild(el);
+            });
+        }
+
+        function gameOver() {
+            state.gameActive = false;
+            tg.showAlert('Гамм... Мозги-и! Вы продержались волн: ' + state.wave);
+            location.reload();
+        }
+    </script>
+</body>
+</html>
